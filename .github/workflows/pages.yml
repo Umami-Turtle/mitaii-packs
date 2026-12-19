@@ -1,0 +1,73 @@
+# Mirrors the current language packs to GitHub Pages
+# (https://umami-turtle.github.io/mitaii-packs/packs.json).
+#
+# GitHub release downloads send no CORS headers, so an extension can fetch them
+# only with host access to github.com, which a store install does not have.
+# GitHub Pages answers with `Access-Control-Allow-Origin: *`, so mitaii downloads
+# its dictionaries from here without asking for any permission.
+#
+# The releases stay the source: each dated release `packs-<date>` holds every
+# file and its own `packs.json`. When one is published (by `bun run
+# packs:publish` in the mitaii repository), this copies that release to
+# `<site>/<tag>/` and writes `<site>/packs.json` with its `base` pointing there.
+# Run by hand, it mirrors the release the `packs-index` release names.
+
+name: Pages mirror
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'packs-2')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download the packs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG:-}" ]; then
+            gh release download packs-index --repo "$REPO" --pattern packs.json --dir index
+            TAG=$(python3 -c "import json; print(json.load(open('index/packs.json'))['base'].rstrip('/').rsplit('/', 1)[1])")
+          fi
+          echo "Mirroring $TAG"
+          gh release download "$TAG" --repo "$REPO" --dir "site/$TAG"
+          OWNER="${REPO%%/*}"
+          NAME="${REPO#*/}"
+          BASE="https://${OWNER,,}.github.io/${NAME}/${TAG}/"
+          python3 - "$TAG" "$BASE" <<'PY'
+          import json, sys
+          tag, base = sys.argv[1], sys.argv[2]
+          index = json.load(open(f"site/{tag}/packs.json"))
+          index["base"] = base
+          json.dump(index, open("site/packs.json", "w"), ensure_ascii=False, indent=1)
+          print("index base:", base, "languages:", [l["lang"] for l in index["languages"]])
+          PY
+          touch site/.nojekyll
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v5
