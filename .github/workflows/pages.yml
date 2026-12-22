@@ -11,12 +11,18 @@
 # packs:publish` in the mitaii repository), this copies that release to
 # `<site>/<tag>/` and writes `<site>/packs.json` with its `base` pointing there.
 # Run by hand, it mirrors the release the `packs-index` release names.
+#
+# `sites.json` of this repository (mitaii's site profiles, made by `bun run sites:check -- --out` in the mitaii
+# repository) is put beside packs.json; a push that changes it publishes the site again.
 
 name: Pages mirror
 
 on:
   release:
     types: [published]
+  push:
+    branches: [main]
+    paths: [sites.json]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +36,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'packs-2')
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'packs-2')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -62,6 +68,17 @@ jobs:
           print("index base:", base, "languages:", [l["lang"] for l in index["languages"]])
           PY
           touch site/.nojekyll
+
+      - uses: actions/checkout@v7
+        with:
+          path: repository
+          persist-credentials: false
+
+      - name: Add the site profiles
+        run: |
+          set -euo pipefail
+          python3 -c "import json; f = json.load(open('repository/sites.json')); print('site profiles, version', f['version'])"
+          cp repository/sites.json site/sites.json
 
       - uses: actions/configure-pages@v6
 
